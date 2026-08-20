@@ -1,0 +1,156 @@
+#!/usr/bin/env bash
+set -u
+
+VERSION="0.1.0"
+SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+ROOT_DIR=$(CDPATH= cd -- "$SCRIPT_DIR/.." && pwd)
+
+# shellcheck source=../lib/jsonl.sh
+. "$ROOT_DIR/lib/jsonl.sh"
+# shellcheck source=../lib/render.sh
+. "$ROOT_DIR/lib/render.sh"
+
+CONFIG_FILE="$ROOT_DIR/config/trace-tail.json"
+MODE="pretty"
+INPUT=""
+FOLLOW=0
+SUMMARY_KEYS="ts level event message"
+MAX_CHARS=4096
+
+usage() {
+  cat <<'EOF'
+trace-tail - pretty-print JSONL traces without jq
+
+Usage:
+  trace-tail [options] [file]
+  command | trace-tail [options]
+
+Options:
+  -f, --file PATH       read PATH instead of standard input
+  -c, --config PATH     load configuration from PATH
+      --compact         print each record on one line
+      --summary         project configured scalar fields
+  -F, --follow          follow a growing file from the beginning
+      --help            show this help
+      --version         show the version
+
+Examples:
+  trace-tail traces/agent.jsonl
+  trace-tail --summary --file traces/agent.jsonl
+  trace-tail --follow --file traces/agent.jsonl
+EOF
+}
+
+die() {
+  trace_render_error "$1"
+  exit 2
+}
+
+load_config() {
+  local path=$1 compact key value
+  [ -f "$path" ] || die "configuration not found: $path"
+  compact=$(tr -d '\n' < "$path")
+  key=$(jsonl_field "$compact" summary_keys)
+  [ -n "$key" ] && SUMMARY_KEYS=$key
+  value=$(jsonl_number "$compact" max_line_chars)
+  [ -n "$value" ] && MAX_CHARS=$value
+}
+
+process_line() {
+  local line=$1 trimmed
+  trimmed=$(jsonl_trim "$line")
+  [ -z "$trimmed" ] && return 0
+  if [ "${#trimmed}" -gt "$MAX_CHARS" ]; then
+    trace_render_error "record exceeds ${MAX_CHARS} characters; truncating"
+    trimmed=${trimmed:0:$MAX_CHARS}
+  fi
+  case "$MODE" in
+    compact)
+      trace_render_compact "$trimmed"
+      ;;
+    summary)
+      trace_render_summary "$trimmed" "$SUMMARY_KEYS"
+      ;;
+    *)
+      case "$trimmed" in
+        \{*|\[*) trace_render_pretty "$trimmed" ;;
+        *) trace_render_error "skipping non-object record" ;;
+      esac
+      ;;
+  esac
+}
+
+stream_input() {
+  local line
+  while IFS= read -r line; do
+    process_line "$line"
+  done
+}
+
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    -f|--file)
+      [ "$#" -ge 2 ] || die "missing value for $1"
+      INPUT=$2
+      shift 2
+      ;;
+    -c|--config)
+      [ "$#" -ge 2 ] || die "missing value for $1"
+      CONFIG_FILE=$2
+      shift 2
+      ;;
+    --compact)
+      MODE="compact"
+      shift
+      ;;
+    --summary)
+      MODE="summary"
+      shift
+      ;;
+    -F|--follow)
+      FOLLOW=1
+      shift
+      ;;
+    --help|-h)
+      usage
+      exit 0
+      ;;
+    --version|-V)
+      printf 'trace-tail %s\n' "$VERSION"
+      exit 0
+      ;;
+    --)
+      shift
+      break
+      ;;
+    -*)
+      die "unknown option: $1"
+      ;;
+    *)
+      INPUT=$1
+      shift
+      ;;
+  esac
+done
+
+if [ "$#" -gt 0 ]; then
+  INPUT=$1
+fi
+
+load_config "$CONFIG_FILE"
+
+if [ -n "$INPUT" ] && [ ! -f "$INPUT" ]; then
+  die "input not found: $INPUT"
+fi
+
+if [ "$FOLLOW" -eq 1 ]; then
+  [ -n "$INPUT" ] || die "--follow requires a file"
+  tail -n +1 -F "$INPUT" 2>/dev/null | stream_input
+  exit 0
+fi
+
+if [ -n "$INPUT" ]; then
+  stream_input < "$INPUT"
+else
+  stream_input
+fi
