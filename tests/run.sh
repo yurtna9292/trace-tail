@@ -55,6 +55,16 @@ custom=$("$ROOT_DIR/bin/trace-tail" --summary --config "$TMP_DIR/custom.json" --
 printf '%s\n' "$custom" | grep -q '^event=plan level=info$' || fail "config controls summary order"
 pass "config override"
 
+cat > "$TMP_DIR/unknown.json" <<'EOF'
+{
+  "summary_keys": "ts missing event",
+  "max_line_chars": 2048
+}
+EOF
+unknown=$("$ROOT_DIR/bin/trace-tail" --summary --config "$TMP_DIR/unknown.json" --file "$TMP_DIR/sample.jsonl")
+printf '%s\n' "$unknown" | grep -q '^ts=2026-02-14T09:12:03Z event=plan$' || fail "unknown keys are skipped"
+pass "unknown keys"
+
 if command -v shellcheck >/dev/null 2>&1; then
   shellcheck -S error "$ROOT_DIR/bin/trace-tail" "$ROOT_DIR"/lib/*.sh "$ROOT_DIR/tests/run.sh"
   pass "shellcheck"
