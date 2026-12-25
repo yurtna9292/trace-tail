@@ -28,7 +28,7 @@ Sample output:
 
 `bin/trace-tail` reads one JSON value per physical line. The parser in `lib/jsonl.sh` extracts scalar fields with bash regular expressions and pretty-prints objects without invoking `jq` or a network installer. Blank lines are ignored. A line longer than `max_line_chars` is truncated with a diagnostic on standard error.
 
-The renderer in `lib/render.sh` has three modes: pretty (default), compact, and summary. Summary mode projects configured scalar keys and is useful when the trace is too wide for a terminal. The renderer preserves string escapes and does not rewrite values.
+The renderer in `lib/render.sh` has three modes: pretty (default), compact, and summary. Summary mode projects configured scalar keys in the order given and is useful when the trace is too wide for a terminal. Missing keys are omitted rather than rendered as empty values. The renderer preserves string escapes and does not rewrite values.
 
 ## Options
 
